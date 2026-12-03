@@ -314,6 +314,12 @@ public class ProfilingResultListener implements
         }
     }
 
+    public boolean isAcceptingResults() {
+        synchronized (gate) {
+            return state == State.RUNNING && !stopping && container.isRunning();
+        }
+    }
+
     public boolean isHalted() {
         synchronized (gate) {
             return state != State.RUNNING && state != State.STARTING;

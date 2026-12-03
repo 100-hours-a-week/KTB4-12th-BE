@@ -101,17 +101,60 @@ class ProfilingPublishRepositoryIntegrationTest {
     }
 
     @Test
-    @DisplayName("최초 실패 후 30분이 지난 작업은 추가 발행 없이 차단한다")
-    void exhaustedBudget_blocksWithoutAnotherAttempt() {
-        Claim claim = repository.claimOne().orElseThrow();
-        repository.markFailed(claim, false, "DISCONNECTED");
+    @DisplayName("30분 이상 대기해도 남은 횟수로 재시도하고 실패 기록을 유지한다")
+    void longWait_preservesRetryBudgetAndFailureHistory() {
+        Claim first = repository.claimOne().orElseThrow();
+
+        assertThat(
+                repository.markFailed(
+                        first,
+                        false,
+                        "DISCONNECTED"
+                )
+        ).isTrue();
+
         jdbc.update("""
-                UPDATE profiling_jobs SET first_failed_at = UTC_TIMESTAMP(6) - INTERVAL 31 MINUTE,
-                next_attempt_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE request_id = ?
-                """, requestId);
-        assertThat(repository.claimOne()).isEmpty();
-        assertThat(text("publish_status")).isEqualTo("BLOCKED");
-        assertThat(integer("attempt_count")).isEqualTo(1);
+            UPDATE profiling_jobs
+            SET first_failed_at =
+                    UTC_TIMESTAMP(6) - INTERVAL 31 MINUTE,
+                next_attempt_at =
+                    UTC_TIMESTAMP(6) - INTERVAL 1 SECOND
+            WHERE request_id = ?
+            """, requestId);
+
+        LocalDateTime originalFailure = time("first_failed_at");
+
+        Claim second = repository.claimOne().orElseThrow();
+
+        assertThat(second.requestId())
+                .isEqualTo(first.requestId());
+        assertThat(second.body())
+                .isEqualTo(first.body());
+        assertThat(second.token())
+                .isNotEqualTo(first.token());
+        assertThat(integer("attempt_count"))
+                .isEqualTo(2);
+        assertThat(text("publish_status"))
+                .isEqualTo("CLAIMED");
+
+        assertThat(
+                repository.markFailed(
+                        second,
+                        false,
+                        "PUBLISH_NACK"
+                )
+        ).isTrue();
+
+        assertThat(text("publish_status"))
+                .isEqualTo("RETRY_WAIT");
+        assertThat(integer("attempt_count"))
+                .isEqualTo(2);
+        assertThat(time("first_failed_at"))
+                .isEqualTo(originalFailure);
+        assertThat(time("next_attempt_at"))
+                .isNotNull();
+        assertThat(text("last_error_code"))
+                .isEqualTo("PUBLISH_NACK");
     }
 
     @Test

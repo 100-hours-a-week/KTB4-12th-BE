@@ -113,4 +113,39 @@ class ProfileDispatchServiceTest {
         verify(profiles).findJobPreparationCandidateIds(any(), any(), any());
         verify(publisher).publishOne();
     }
+    @Test
+    @DisplayName("발행 보류 중에도 작업은 준비하되 발행기를 호출하지 않는다")
+    void pausedControlPreventsPublishingButPreservesPreparation() {
+        var control = mock(com.gift.gift.infrastructure.ai.profiling.amqp.ProfilingPublishControl.class);
+        service.setPublishControl(control);
+        when(profiles.findJobPreparationCandidateIds(any(), any(), any())).thenReturn(List.of(1L));
+        when(control.allowedBatch(anyInt())).thenReturn(0);
+        service.dispatchDueProfiles();
+        verify(preparation).prepare(1L);
+        verifyNoInteractions(publisher);
+    }
+
+    @Test
+    @DisplayName("발행 제어가 허용한 건수까지만 발행한다")
+    void respectsControlledBatchSize() {
+        var control = mock(com.gift.gift.infrastructure.ai.profiling.amqp.ProfilingPublishControl.class);
+        service.setPublishControl(control);
+        when(control.allowedBatch(anyInt())).thenReturn(2);
+        when(publisher.publishOne()).thenReturn(TickResult.PROGRESSED);
+        service.dispatchDueProfiles();
+        verify(publisher, times(2)).publishOne();
+    }
+
+    @Test
+    @DisplayName("발행 중단이면 남은 호출을 중지하고 제어 상태를 보류로 전환한다")
+    void publisherStopPausesControl() {
+        var control = mock(com.gift.gift.infrastructure.ai.profiling.amqp.ProfilingPublishControl.class);
+        service.setPublishControl(control);
+        when(control.allowedBatch(anyInt())).thenReturn(25);
+        when(publisher.publishOne()).thenReturn(TickResult.STOP);
+        service.dispatchDueProfiles();
+        verify(publisher).publishOne();
+        verify(control).pauseAfterPublishStop();
+    }
+
 }

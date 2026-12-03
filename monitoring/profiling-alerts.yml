@@ -2,6 +2,75 @@
 groups:
   - name: profiling-publish
     rules:
+      - alert: ProfilingRabbitReadyBacklog
+        expr: |
+          max by (environment, cluster, vhost, queue) (
+            rabbitmq_detailed_queue_messages_ready{
+              job="rabbitmq-queues",
+              queue="profiling.request"
+            }
+          ) >= 160
+        for: 1m
+        labels:
+          severity: warning
+          component: profiling
+        annotations:
+          summary: "Profiling request queue approaches its capacity"
+          description: "Inspect AI consumption and BE publication control."
+
+      - alert: ProfilingResultReadyBacklog
+        expr: |
+          max by (environment, cluster, vhost, queue) (
+            rabbitmq_detailed_queue_messages_ready{
+              job="rabbitmq-queues",
+              queue="profiling.result"
+            }
+          ) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: profiling
+        annotations:
+          summary: "Profiling results remain queued"
+          description: "Inspect BE result consumption and DB health."
+
+      - alert: ProfilingQueueWithoutConsumers
+        expr: |
+          (
+            max by (environment, cluster, vhost, queue) (
+              rabbitmq_detailed_queue_messages_ready{
+                job="rabbitmq-queues",
+                queue=~"profiling[.](request|result)"
+              }
+            ) > 0
+          )
+          and on (environment, cluster, vhost, queue)
+          (
+            max by (environment, cluster, vhost, queue) (
+              rabbitmq_detailed_queue_consumers{
+                job="rabbitmq-queues",
+                queue=~"profiling[.](request|result)"
+              }
+            ) == 0
+          )
+        for: 1m
+        labels:
+          severity: warning
+          component: profiling
+        annotations:
+          summary: "Profiling queue has messages but no consumers"
+          description: "Inspect AI or BE. Silence planned maintenance."
+
+      - alert: ProfilingPublishPaused
+        expr: |
+          profiling_publish_control_paused == 1
+        for: 1m
+        labels:
+          severity: warning
+          component: profiling
+        annotations:
+          summary: "Profiling request publication remains paused"
+          description: "Inspect the reason label, DB and both queues."
       - alert: ProfilingPublishBlocked
         expr: max(profiling_publish_jobs{publish_status="BLOCKED"}) > 0
         for: 1m
@@ -42,30 +111,6 @@ groups:
         labels: {severity: warning, component: profiling}
         annotations:
           summary: "Profiling publisher connection is blocked"
-      - alert: ProfilingRabbitReadyBacklog
-        expr: max by (environment, cluster, vhost, queue) (rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",queue="profiling.request"}) > 550
-        for: 2m
-        labels: {severity: warning, component: profiling}
-        annotations:
-          summary: "Profiling request Ready backlog exceeds initial threshold"
-      - alert: ProfilingResultReadyBacklog
-        # Initial investigation threshold, not an AI completion deadline.
-        expr: max by (environment, cluster, vhost, queue) (rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",queue="profiling.result"}) > 550
-        for: 2m
-        labels: {severity: warning, component: profiling}
-        annotations:
-          summary: "Profiling result Ready backlog exceeds initial threshold"
-          description: "Inspect BE result processing and DB health; do not republish requests solely due to delay."
-      - alert: ProfilingQueueWithoutConsumers
-        expr: |
-          (max by (environment, cluster, vhost, queue) (rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",queue=~"profiling[.](request|result)"}) > 0)
-          and on (environment, cluster, vhost, queue)
-          (max by (environment, cluster, vhost, queue) (rabbitmq_detailed_queue_consumers{job="rabbitmq-queues",queue=~"profiling[.](request|result)"}) == 0)
-        for: 2m
-        labels: {severity: warning, component: profiling}
-        annotations:
-          summary: "Profiling queue has waiting messages but no consumers"
-          description: "Request queue: inspect AI. Result queue: inspect BE. Check feature flags and manual stops; silence planned maintenance. This is not an automatic resume trigger."
       - alert: ProfilingDeadLetterBacklog
         expr: max by (environment, cluster, vhost, queue) (rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",queue=~"profiling[.](request|result)[.]failed"}) > 0
         for: 1m

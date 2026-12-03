@@ -100,12 +100,13 @@ public class ProfilingPublishStore {
                 continue;
             }
 
-            if (ProfilingPublishPolicy.exhausted(
-                    row.attempts(),
-                    row.firstFailedAt(),
-                    now
-            )) {
-                failLocked(row, now, true, "PUBLISH_BUDGET_EXHAUSTED");
+            if (ProfilingPublishPolicy.exhausted(row.attempts())) {
+                failLocked(
+                        row,
+                        now,
+                        true,
+                        "PUBLISH_BUDGET_EXHAUSTED"
+                );
                 continue;
             }
 
@@ -273,11 +274,7 @@ public class ProfilingPublishStore {
                 : row.firstFailedAt();
 
         boolean blocked = permanent
-                || ProfilingPublishPolicy.exhausted(
-                row.attempts(),
-                firstFailedAt,
-                now
-        );
+                || ProfilingPublishPolicy.exhausted(row.attempts());
 
         LocalDateTime nextAttemptAt = blocked
                 ? null
