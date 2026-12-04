@@ -52,7 +52,8 @@ class ProductDetailCacheServiceTest {
                 new SingleFlightCacheLoader(
                         redisson,
                         Duration.ofMillis(300),
-                        Duration.ofSeconds(5)
+                        Duration.ofSeconds(5),
+                        new ProductDetailLockMetrics(registry)
                 )
         );
     }
