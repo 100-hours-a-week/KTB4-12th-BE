@@ -29,25 +29,49 @@ tests:
       - eval_time: 3m
         alertname: ProfilingPublishBacklog
         exp_alerts: []
+  # 160건 경계, 노드 중복 집계 및 환경 분리, 해소를 확인한다.
+  - interval: 30s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="production",cluster="gift",vhost="gift",queue="profiling.request",instance="rabbit-1"}'
+        values: '160x4 0x5'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="production",cluster="gift",vhost="gift",queue="profiling.request",instance="rabbit-2"}'
+        values: '159x4 0x5'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="staging",cluster="gift",vhost="gift",queue="profiling.request",instance="rabbit-1"}'
+        values: '159x10'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ProfilingRabbitReadyBacklog
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ProfilingRabbitReadyBacklog
+        exp_alerts:
+          - exp_labels: {environment: production, cluster: gift, vhost: gift, queue: profiling.request, severity: warning, component: profiling}
+            exp_annotations:
+              summary: "Profiling request queue approaches its capacity"
+              description: "Inspect AI consumption and BE publication control."
+      - eval_time: 3m
+        alertname: ProfilingRabbitReadyBacklog
+        exp_alerts: []
+  # 결과 큐는 1건도 1분간 지속하면 조사하며, 짧은 적체는 경보하지 않는다.
   - interval: 30s
     input_series:
       - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="production",cluster="gift",vhost="gift",queue="profiling.result",instance="rabbit-1"}'
-        values: '600x4 0x5'
+        values: '1x4 0x5'
       - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="production",cluster="gift",vhost="gift",queue="profiling.result",instance="rabbit-2"}'
-        values: '600x4 0x5'
+        values: '1x4 0x5'
       - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="staging",cluster="gift",vhost="gift",queue="profiling.result",instance="rabbit-1"}'
-        values: '300x10'
+        values: '0 1 0x8'
     alert_rule_test:
-      - eval_time: 1m
+      - eval_time: 30s
         alertname: ProfilingResultReadyBacklog
         exp_alerts: []
-      - eval_time: 2m
+      - eval_time: 1m
         alertname: ProfilingResultReadyBacklog
         exp_alerts:
           - exp_labels: {environment: production, cluster: gift, vhost: gift, queue: profiling.result, severity: warning, component: profiling}
             exp_annotations:
-              summary: "Profiling result Ready backlog exceeds initial threshold"
-              description: "Inspect BE result processing and DB health; do not republish requests solely due to delay."
+              summary: "Profiling results remain queued"
+              description: "Inspect BE result consumption and DB health."
       - eval_time: 3m
         alertname: ProfilingResultReadyBacklog
         exp_alerts: []
@@ -66,16 +90,16 @@ tests:
       - series: 'rabbitmq_detailed_queue_consumers{job="rabbitmq-queues",vhost="gift",queue="profiling.result.failed"}'
         values: '0x10'
     alert_rule_test:
-      - eval_time: 1m
+      - eval_time: 30s
         alertname: ProfilingQueueWithoutConsumers
         exp_alerts: []
-      - eval_time: 2m
+      - eval_time: 1m
         alertname: ProfilingQueueWithoutConsumers
         exp_alerts:
           - exp_labels: {vhost: gift, queue: profiling.request, severity: warning, component: profiling}
             exp_annotations:
-              summary: "Profiling queue has waiting messages but no consumers"
-              description: "Request queue: inspect AI. Result queue: inspect BE. Check feature flags and manual stops; silence planned maintenance. This is not an automatic resume trigger."
+              summary: "Profiling queue has messages but no consumers"
+              description: "Inspect AI or BE. Silence planned maintenance."
       - eval_time: 3m
         alertname: ProfilingQueueWithoutConsumers
         exp_alerts: []
@@ -88,4 +112,29 @@ tests:
               description: "Investigate the failed message and recover using the runbook; do not discard or automatically replay it."
       - eval_time: 3m
         alertname: ProfilingDeadLetterBacklog
+        exp_alerts: []
+  # 원인이 바뀌어도 연속 보류 경보의 대기시간은 초기화되지 않는다.
+  - interval: 30s
+    input_series:
+      - series: 'profiling_publish_control_paused{instance="be-1"}'
+        values: '1x6 0x3'
+      - series: 'profiling_publish_control_reason{instance="be-1",reason="DB"}'
+        values: '1 0x9'
+      - series: 'profiling_publish_control_reason{instance="be-1",reason="MANAGEMENT"}'
+        values: '0 1x5 0x3'
+      - series: 'profiling_publish_control_paused{instance="be-2"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ProfilingPublishPaused
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ProfilingPublishPaused
+        exp_alerts:
+          - exp_labels: {instance: be-1, severity: warning, component: profiling}
+            exp_annotations:
+              summary: "Profiling request publication remains paused"
+              description: "Inspect the reason label, DB and both queues."
+      - eval_time: 4m
+        alertname: ProfilingPublishPaused
         exp_alerts: []

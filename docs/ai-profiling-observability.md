@@ -81,11 +81,14 @@ Linux의 host-gateway는 loopback 접근을 보장하지 않는다. 위 로컬 �
 | 최근 5분 발행 실패 증가 | 즉시 평가 / Return·NACK·timeout·인증·설정 오류 구분 |
 | 최근 5분 DB 기록 실패 증가 | 즉시 평가 / 브로커 전달 여부가 불명확할 수 있으므로 임의 새 요청 생성 금지 |
 | 발행 연결 blocked | 1분 / 브로커 자원 알람 확인 |
-| 요청 Ready 550건 초과 | 2분 / AI Consumer 수·처리량·증가 추세 확인 |
+| 요청 Ready 160건 이상 | 1분 / 상한 200건에 대한 여유·AI 소비·발행 제어 확인 |
+| 결과 Ready 0건 초과 | 1분 / BE 결과 소비·DB 상태 확인 |
+| 요청·결과 대기 존재 및 Consumer=0 | 1분 / AI·BE 중지·연결·기능 플래그 확인 |
+| 발행 보류 지속 | 1분 / paused로 지속 여부, reason으로 현재 사유 확인 |
 | 메모리 / configured watermark > 90%, 디스크 < configured low watermark | 1분 / 브로커 자원 확인 |
 | spring/rabbitmq/rabbitmq-queues 수집 대상 DOWN | 1분 / 수집 경로 확인. AI 장애라고 단정하지 않음 |
 
-Ready 550건 ≈ 5분은 정상 처리량 110건/분을 가정한 추정이다. 모델 장애·429 상황에는 적용하지 않는다.
+요청 160건은 상한 200건의 80%에 해당하는 조사 기준이다. 결과 대기와 발행 보류는 각각 1분 지속 시 조사한다. 사유 라벨이 바뀌어도 발행 보류 경보 시간은 초기화하지 않는다. 이 경보들은 자동 발행 제어와 별개다.
 Alertmanager는 10초 group_wait/group_interval, 4시간 repeat_interval, send_resolved=true를 사용한다.
 조건 해제 후에도 수집·평가·그룹 간격에 따른 전달 지연이 있다. 실패 증가량 경보는 5분 조회 창 동안 남을 수 있다.
 로컬 수신기는 외부 통지를 보내지 않으며 재시작하면 수신 이력이 사라진다.

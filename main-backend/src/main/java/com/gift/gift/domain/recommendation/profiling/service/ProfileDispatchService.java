@@ -7,7 +7,9 @@ import java.util.concurrent.locks.ReentrantLock;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
@@ -15,6 +17,7 @@ import com.gift.gift.domain.recommendation.profiling.repository.RecipientProfile
 import com.gift.gift.domain.recommendation.profiling.support.AiProfilingProperties;
 import com.gift.gift.infrastructure.ai.profiling.amqp.ProfilingJobPublisher;
 import com.gift.gift.infrastructure.ai.profiling.amqp.ProfilingJobPublisher.TickResult;
+import com.gift.gift.infrastructure.ai.profiling.amqp.ProfilingPublishControl;
 
 @Slf4j
 @Service
@@ -33,6 +36,14 @@ public class ProfileDispatchService {
     private final Clock clock;
 
     private final ReentrantLock dispatchLock = new ReentrantLock();
+    private ProfilingPublishControl publishControl;
+
+    @Autowired(required = false)
+    public void setPublishControl(
+            ProfilingPublishControl publishControl
+    ) {
+        this.publishControl = publishControl;
+    }
 
     // 개별 작업 준비만 트랜잭션으로 실행하고 MQ 발행은 밖에서 수행한다.
     public void dispatchDueProfiles() {
@@ -43,6 +54,12 @@ public class ProfileDispatchService {
         try {
             prepareDueJobs();
             publishDueJobs();
+        } catch (DataAccessException exception) {
+            if (publishControl != null) {
+                publishControl.pauseAfterDatabaseFailure();
+            }
+
+            throw exception;
         } finally {
             dispatchLock.unlock();
         }
@@ -77,7 +94,11 @@ public class ProfileDispatchService {
     }
 
     private void publishDueJobs() {
-        for (int count = 0; count < properties.batchSize(); count++) {
+        int limit = publishControl == null
+                ? properties.batchSize()
+                : publishControl.allowedBatch(properties.batchSize());
+
+        for (int count = 0; count < limit; count++) {
             if (Thread.currentThread().isInterrupted()) {
                 return;
             }
@@ -85,6 +106,10 @@ public class ProfileDispatchService {
             TickResult result = publisher.publishOne();
 
             if (result != TickResult.PROGRESSED) {
+                if (result == TickResult.STOP && publishControl != null) {
+                    publishControl.pauseAfterPublishStop();
+                }
+
                 return;
             }
         }

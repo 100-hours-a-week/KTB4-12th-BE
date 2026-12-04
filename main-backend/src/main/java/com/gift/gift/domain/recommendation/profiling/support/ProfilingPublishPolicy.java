@@ -1,29 +1,17 @@
 package com.gift.gift.domain.recommendation.profiling.support;
 
-import java.time.LocalDateTime;
 import java.util.concurrent.ThreadLocalRandom;
 
 public final class ProfilingPublishPolicy {
 
     public static final int MAX_ATTEMPTS = 3;
     public static final int CLAIM_SECONDS = 120;
-    public static final int FAILURE_BUDGET_MINUTES = 30;
 
     private ProfilingPublishPolicy() {
     }
 
-    public static boolean exhausted(
-            int attempts,
-            LocalDateTime firstFailedAt,
-            LocalDateTime now
-    ) {
-        return attempts >= MAX_ATTEMPTS
-                || (
-                firstFailedAt != null
-                        && !now.isBefore(
-                        firstFailedAt.plusMinutes(FAILURE_BUDGET_MINUTES)
-                )
-        );
+    public static boolean exhausted(int attempts) {
+        return attempts >= MAX_ATTEMPTS;
     }
 
     public static long retryDelayMillis(int attempts) {
