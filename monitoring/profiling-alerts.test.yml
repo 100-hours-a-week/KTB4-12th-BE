@@ -29,14 +29,38 @@ tests:
       - eval_time: 3m
         alertname: ProfilingPublishBacklog
         exp_alerts: []
+  # 160건 경계, 노드 중복 집계 및 환경 분리, 해소를 확인한다.
+  - interval: 30s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="production",cluster="gift",vhost="gift",queue="profiling.request",instance="rabbit-1"}'
+        values: '160x4 0x5'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="production",cluster="gift",vhost="gift",queue="profiling.request",instance="rabbit-2"}'
+        values: '159x4 0x5'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="staging",cluster="gift",vhost="gift",queue="profiling.request",instance="rabbit-1"}'
+        values: '159x10'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ProfilingRabbitReadyBacklog
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ProfilingRabbitReadyBacklog
+        exp_alerts:
+          - exp_labels: {environment: production, cluster: gift, vhost: gift, queue: profiling.request, severity: warning, component: profiling}
+            exp_annotations:
+              summary: "요청 큐가 건수 상한에 접근했습니다."
+              current_ready: "160"
+              description: "AI 소비 상태와 요청 발행 보류 여부를 확인하세요."
+      - eval_time: 3m
+        alertname: ProfilingRabbitReadyBacklog
+        exp_alerts: []
   - interval: 30s
     input_series:
       - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="production",cluster="gift",vhost="gift",queue="profiling.result",instance="rabbit-1"}'
-        values: '600x4 0x5'
+        values: '1x4 0x5'
       - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="production",cluster="gift",vhost="gift",queue="profiling.result",instance="rabbit-2"}'
-        values: '600x4 0x5'
+        values: '1x4 0x5'
       - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="staging",cluster="gift",vhost="gift",queue="profiling.result",instance="rabbit-1"}'
-        values: '0x10'
+        values: '0 1 0x8'
     alert_rule_test:
       - eval_time: 30s
         alertname: ProfilingResultReadyBacklog
@@ -47,7 +71,7 @@ tests:
           - exp_labels: {environment: production, cluster: gift, vhost: gift, queue: profiling.result, severity: warning, component: profiling}
             exp_annotations:
               summary: "결과 큐에 대기 메시지가 지속되고 있습니다."
-              current_ready: "600"
+              current_ready: "1"
               description: "BE 결과 소비와 DB 상태를 확인하세요. 지연만으로 요청을 재발행하지 마세요."
       - eval_time: 3m
         alertname: ProfilingResultReadyBacklog
@@ -89,4 +113,29 @@ tests:
               description: "Investigate the failed message and recover using the runbook; do not discard or automatically replay it."
       - eval_time: 3m
         alertname: ProfilingDeadLetterBacklog
+        exp_alerts: []
+  # 원인이 바뀌어도 연속 보류 경보의 대기시간은 초기화되지 않는다.
+  - interval: 30s
+    input_series:
+      - series: 'profiling_publish_control_paused{instance="be-1"}'
+        values: '1x6 0x3'
+      - series: 'profiling_publish_control_reason{instance="be-1",reason="DB"}'
+        values: '1 0x9'
+      - series: 'profiling_publish_control_reason{instance="be-1",reason="MANAGEMENT"}'
+        values: '0 1x5 0x3'
+      - series: 'profiling_publish_control_paused{instance="be-2"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ProfilingPublishPaused
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ProfilingPublishPaused
+        exp_alerts:
+          - exp_labels: {instance: be-1, severity: warning, component: profiling}
+            exp_annotations:
+              summary: "프로파일링 신규 요청 발행이 보류되고 있습니다."
+              description: "발행 보류 사유와 DB 대기 작업을 확인하세요. 보류를 일반 발행 실패로 처리하지 마세요."
+      - eval_time: 4m
+        alertname: ProfilingPublishPaused
         exp_alerts: []

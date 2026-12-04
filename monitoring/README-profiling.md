@@ -42,12 +42,13 @@ Grafana JSON은 기존 datasource UID `gift-prometheus`를 사용한다. 기존 
 | 결과 소비 수동 회복 필요 | 현재 PAUSED이며 CONFIGURATION·UNCLASSIFIED·AUTO_RESUME_LIMIT·STOP_FAILURE 사유 | 1분 |
 
 결과 소비 중지 사유는 `profiling_result_consumer_paused{reason="..."}`로 노출한다. 재개·종료 후에는 이전 사유가 0이 된다. MANUAL·SHUTDOWN과 자동 회복 대상인 일시 장애는 수동 회복 필요 경보에서 제외한다.
+발행 보류 경보는 paused 지표만으로 판정하며 사유가 바뀌어도 지속 시간은 초기화하지 않는다.
 포화 경보는 순간 도달이 아닌 연속 관측 조건이며 실제 전달에는 수집·평가·묶음 대기 시간이 추가된다. 결과 대기 경보는 초기 조사 기준으로, 정상 유입에서도 자주 발생하면 대기시간·소비 진행 여부를 기준으로 보완한다.
 Consumer 부재 규칙은 기능 OFF·수동 중지를 자동 구분하지 않는다. 대기 메시지를 보존하는 계획 중지에서는 해당 environment/cluster/vhost/queue로 silence한다. 빈 큐와 DLQ에는 Consumer 부재 경보를 적용하지 않는다.
 경보는 조사용이며 자동 재개·요청 재발행·FAILED 전환·DLQ 재처리를 하지 않는다.
 BLOCKED·장기 DB 대기·발행 결과 DB 기록 실패는 environment/cluster별로 집계한다. 다른 기존 집계 규칙은 다중 환경 활성화 전에 별도로 검토한다.
 `configure.py`의 프로파일링 Discord 경로는 Webhook 설정 시 활성화된다. 같은 환경·클러스터·가상 호스트·큐의 포화 경보가 발생하면 관련 접근·대기 경보만 억제하며 DLQ는 억제하지 않는다. 실제 Discord 전달·억제·해소는 별도 연결 검증이 필요하다.
-`ProfilingPublishPaused`의 생산 지표는 #640의 `ProfilingPublishControl`이 제공하며 현재 브랜치에도 해당 선행 변경을 통합했다. `AI_PROFILE_PUBLISH_CONTROL_ENABLED=true`로 활성화하고 실제 지표 수집을 확인한다. 기능 OFF·지표 없음은 발행 보류가 해소됐다는 뜻이 아니다. 기존 PR #654와 변경이 겹치므로 PR 병합 시 선행 변경을 중복 반영하지 않도록 비교한다.
+`ProfilingPublishPaused`의 생산 지표는 #640의 `ProfilingPublishControl`이 제공하며 현재 브랜치에도 해당 선행 변경을 통합했다. `AI_PROFILE_PUBLISH_CONTROL_ENABLED=true`로 활성화하고 실제 지표 수집을 확인한다. 기능 OFF·지표 없음은 발행 보류가 해소됐다는 뜻이 아니다. #654는 develop에 병합됐으며 해당 변경을 현재 브랜치에 반영했다. PR에서는 선행 장애 제어 변경을 제외한 알림·지표·검증 변경을 비교한다.
 
 ## 조사·복구 및 계획 점검
 
@@ -96,3 +97,14 @@ docker run --rm --entrypoint promtool -v "$PWD/monitoring:/rules:ro" prom/promet
 시계열 224개·표본 26961개와 대시보드·이벤트·전송 집계·SHA-256 manifest는 저장소 외부 로컬 보관 디렉터리에 저장했다. 원본 시계열 JSON 보관이며 별도 저장소 백업·Grafana 재생 복원까지 검증한 것은 아니다.
 
 검증 도구 실행 중 요청 소비자의 실행 라이브러리 누락, 격리 Alertmanager의 기동 대기, 비동기 큐 재선언 직후의 일시 404 폴링 문제가 있었다. 도구를 보완했으며 이전 기록도 보존하고 실제 회복 상태를 추가 확인했다.
+
+## 결과 소비 정상 처리 측정
+
+- BE 결과 처리 시간 평균·95백분위수, 선택 구간 결과 처리 건수, 발행 후 결과 대기 작업, 집계 상태, DB 연결 풀 지표를 추가했다.
+- `application-monitoring.yaml`의 `profiling.result.processing` 히스토그램은 monitoring 프로필로 BE를 재시작한 후부터 수집된다. 과거 95백분위수는 복원하지 않는다.
+- 결과 처리 타이머는 리스너 처리 구간이며 오류·재시도 경로도 포함한다. 전체 AI 응답 시간이나 성공한 DB 저장만의 시간이 아니다.
+- 결과 처리 구간 건수는 표본 기반 증가량이다. RECORDED와 ack는 중복되는 단계이므로 합산하지 않는다. 정확한 완료 건수·업무 성공 여부는 실험 식별자로 DB를 대조한다.
+- 발행 후 결과 대기는 PUBLISHED·WAITING 작업이며 AI 분석 중 작업도 포함한다. 60초 집계이므로 마지막 완료 후 2분 더 수집한다.
+- 최장 대기 지표는 기존 테스트 데이터의 시간대 불일치를 해소하기 전까지 이번 판정에서 제외한다.
+- 연결 풀은 BE 전체 지표이며 프로파일링 전용 사용량이 아니다. 결과 큐에 요청 큐의 200건 기준선을 적용하지 않는다.
+- 실시간 관찰은 5초 갱신·최근 30분, 대상 가상 호스트와 BE 인스턴스를 선택한다. 종료 후 절대 시간 구간으로 보존한다. 화면 갱신 간격은 원본 수집 간격을 바꾸지 않는다.
