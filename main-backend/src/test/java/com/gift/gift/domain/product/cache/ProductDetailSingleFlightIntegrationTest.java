@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -36,6 +37,8 @@ class ProductDetailSingleFlightIntegrationTest {
     private StringRedisTemplate redis;
     @MockitoSpyBean private ProductRepository products;
     @MockitoSpyBean private ProductDetailCacheRepository cache;
+    @Autowired @Qualifier("productRedissonClient")
+    private RedissonClient redissonClient;
     @MockitoBean private ImageUrlProvider imageUrls;
 
     private Long categoryId;
@@ -59,6 +62,7 @@ class ProductDetailSingleFlightIntegrationTest {
                 """, categoryId, suffix);
         productId = jdbc.queryForObject(
                 "SELECT id FROM products WHERE name = ?", Long.class, suffix);
+        redissonClient.getLock("lock:warm-up").isLocked();
     }
 
     @AfterEach
