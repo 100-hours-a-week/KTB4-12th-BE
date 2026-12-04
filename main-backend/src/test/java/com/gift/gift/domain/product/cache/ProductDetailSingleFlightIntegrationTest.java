@@ -35,6 +35,7 @@ class ProductDetailSingleFlightIntegrationTest {
     @Autowired @Qualifier("productRedisTemplate")
     private StringRedisTemplate redis;
     @MockitoSpyBean private ProductRepository products;
+    @MockitoSpyBean private ProductDetailCacheRepository cache;
     @MockitoBean private ImageUrlProvider imageUrls;
 
     private Long categoryId;
@@ -62,7 +63,7 @@ class ProductDetailSingleFlightIntegrationTest {
 
     @AfterEach
     void tearDown() {
-        reset(products);
+        reset(products, cache);
 
         if (productId != null) {
             redis.delete(ProductCacheKeys.detail(productId));
@@ -80,7 +81,7 @@ class ProductDetailSingleFlightIntegrationTest {
         doAnswer(call -> {
             Thread.sleep(100);
             return call.callRealMethod();
-        }).when(products).findActiveDetail(productId);
+        }).when(cache).save(any());
 
         int requestCount = 20;
         CountDownLatch ready = new CountDownLatch(requestCount);

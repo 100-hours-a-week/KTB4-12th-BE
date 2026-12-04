@@ -31,6 +31,7 @@ class ProductDetailCacheServiceTest {
     private ProductDetailCacheService service;
     private SimpleMeterRegistry registry;
 
+    @BeforeEach
     void setUp() throws Exception {
         products = mock(ProductRepository.class);
         cache = mock(ProductDetailCacheRepository.class);
