@@ -85,14 +85,14 @@ GitHub Actions는 Gradle 의존성 다운로드가 Maven Central 429로 실패�
 | --- | --- |
 | quiet-period | 60s. 마지막 변경 이후 조용한 시간. 실패 재시작에도 적용 |
 | maximum-window | 300s. 최초 변경 창 이후 최대 대기. 실패 재시작은 창도 다시 시작 |
-| dispatch-interval | 1m, AI_PROFILE_DISPATCH_INTERVAL |
-| batch-size | 100, AI_PROFILE_BATCH_SIZE |
+| dispatch-interval | 15s, AI_PROFILE_DISPATCH_INTERVAL. MQ 실행 종료 후 대기 |
+| batch-size | 25, AI_PROFILE_BATCH_SIZE |
 | recovery-batch-size | 50, AI_PROFILE_RECOVERY_BATCH_SIZE. 0이면 복구 생략 |
 | POST connect-timeout / read-timeout | 3s / 10s, AI_PROFILE_CONNECT_TIMEOUT / AI_PROFILE_READ_TIMEOUT |
 | health 연결·읽기 타임아웃 | 각각 min(기존 설정, 2s). 토큰 없는 별도 RestClient |
 | scheduling-enabled | false. 실행 환경에서 명시적으로 활성화 |
 
-quiet-period와 maximum-window는 기존 Spring 설정으로 재정의할 수 있다. 복구 상한·별도 재시도 Scheduler·next_retry_at·새 컬럼은 PR 5-1에 추가하지 않는다. 디바운스 시간은 장애 중 결과 반영을 보장하는 SLA가 아니다. 스케줄러는 기본 1분 간격으로 실행하므로 시간 조건을 충족한 뒤 다음 틱에 전송한다.
+quiet-period와 maximum-window는 기존 Spring 설정으로 재정의할 수 있다. 복구 상한·별도 재시도 Scheduler·next_retry_at·새 컬럼은 PR 5-1에 추가하지 않는다. 디바운스 시간은 장애 중 결과 반영을 보장하는 SLA가 아니다. 현재 MQ 스케줄러는 이전 실행 종료 후 기본 15초를 기다리며, 시간 조건을 충족한 뒤 다음 틱에 전송한다.
 
 ## 로그와 오류
 

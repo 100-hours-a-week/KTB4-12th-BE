@@ -218,7 +218,9 @@ public class ProfilingJobPublisher {
                 throw exception;
             }
 
-            return state.unavailable() || workerBusy.get()
+            return !outcome.success()
+                    || state.unavailable()
+                    || workerBusy.get()
                     ? TickResult.STOP
                     : TickResult.PROGRESSED;
         } finally {

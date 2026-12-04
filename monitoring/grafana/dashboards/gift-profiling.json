@@ -2,10 +2,10 @@
   "uid": "gift-profiling",
   "title": "Gift / Profiling Queues",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 5,
   "editable": true,
   "timezone": "browser",
-  "refresh": "30s",
+  "refresh": "5s",
   "time": {
     "from": "now-1h",
     "to": "now"
@@ -70,6 +70,24 @@
           "text": "All",
           "value": "$__all"
         }
+      },
+      {
+        "name": "be_instance",
+        "label": "BE instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "gift-prometheus"
+        },
+        "query": "label_values(up{job=\"spring\"}, instance)",
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
       }
     ]
   },
@@ -78,7 +96,7 @@
       "id": 1,
       "title": "요청 큐 / Ready",
       "type": "timeseries",
-      "description": "전달 전 대기 메시지 수 동일 논리 큐의 노드별 값은 합산하지 않습니다.",
+      "description": "전달 전 대기 메시지 수. 상한선 200건, 관찰 참고선 160건입니다. Y축은 최소 200건까지 표시하고 초과값 발생 시 자동 확대합니다. 참고선은 발행 중단·재개 조건이 아닙니다. 동일 논리 큐의 노드별 값은 합산하지 않습니다.",
       "datasource": {
         "type": "prometheus",
         "uid": "gift-prometheus"
@@ -101,7 +119,30 @@
         "defaults": {
           "unit": "short",
           "min": 0,
-          "noValue": "No data"
+          "noValue": "No data",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 160
+              },
+              {
+                "color": "red",
+                "value": 200
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            },
+            "axisSoftMax": 200
+          }
         },
         "overrides": []
       }
@@ -339,6 +380,641 @@
         },
         "colorMode": "value",
         "graphMode": "none"
+      }
+    },
+    {
+      "id": 9,
+      "title": "DB / 미발행·차단 작업",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. WAITING 중 READY·RETRY_WAIT·CLAIMED·BLOCKED입니다. 최종 완료 건수가 아닙니다. DB 집계는 60초 간격이며 첫 표본 전에는 NaN입니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (instance, publish_status) (profiling_publish_jobs{job=\"spring\",instance=~\"$be_instance\"})",
+          "legendFormat": "{{instance}} / {{publish_status}}",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "title": "DB / 미발행 작업 최장 대기",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. BLOCKED 제외. 작업 생성 이후 경과 시간으로 RabbitMQ 내 대기나 BE→AI→BE 지연이 아닙니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (instance) (profiling_publish_oldest_age_seconds{job=\"spring\",instance=~\"$be_instance\"})",
+          "legendFormat": "{{instance}}",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "title": "BE / 브로커 수락 발행률",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 브로커 확인 성공의 분당 환산값이며 AI 처리 완료가 아닙니다. 짧은 구간의 rate는 추정값입니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(profiling_publish_outcomes_total{job=\"spring\",instance=~\"$be_instance\",code=\"ACK_NO_RETURN\"}[$__rate_interval])) * 60",
+          "legendFormat": "{{instance}} / 건·분",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "title": "BE / 발행 결과 누적",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 프로세스 누적 시도 수이며 재시도도 포함합니다. 실험 1000건만 분리한 값이 아니고 재시작 시 초기화됩니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance, code) (profiling_publish_outcomes_total{job=\"spring\",instance=~\"$be_instance\"})",
+          "legendFormat": "{{instance}} / {{code}}",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "title": "BE / 결과 반영·중복·ACK 누적",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. RECORDED는 최종 결과 저장 결정이며 성공·실패 결과 모두 포함합니다. DUPLICATE·ack·reject는 다른 사건이므로 합산하지 않습니다. 프로세스 누적이며 이번 실행의 성공 1000건 증명은 DB 대조로 합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance, outcome) (profiling_result_delivery_total{job=\"spring\",instance=~\"$be_instance\"})",
+          "legendFormat": "{{instance}} / {{outcome}}",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "title": "BE / 최종 결과 기록률",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 신규 최종 결과 저장의 분당 환산값입니다. 업무 성공률이나 전체 왕복 응답시간이 아닙니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(profiling_result_delivery_total{job=\"spring\",instance=~\"$be_instance\",outcome=\"RECORDED\"}[$__rate_interval])) * 60",
+          "legendFormat": "{{instance}} / 건·분",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "title": "DB / 마지막 집계 성공",
+      "type": "stat",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 1=마지막 DB 집계 성공, 0=실패 또는 초기 상태. 미발행 건수가 0인지 해석하기 전에 확인합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "profiling_publish_db_sample_ok{job=\"spring\",instance=~\"$be_instance\"}",
+          "legendFormat": "{{instance}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 16,
+      "title": "DB / 마지막 정상 집계 경과",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 최초 집계 전에는 무한대일 수 있습니다. 정상 집계의 최신성 확인용입니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "profiling_publish_db_sample_age_seconds{job=\"spring\",instance=~\"$be_instance\"}",
+          "legendFormat": "{{instance}}",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 17,
+      "title": "BE / 지표 수집 상태",
+      "type": "stat",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 1=수집 성공, 0=수집 실패. 업무 정상 처리 여부와 별개입니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"spring\",instance=~\"$be_instance\"}",
+          "legendFormat": "{{instance}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 18,
+      "title": "BE / 브로커 연결 차단",
+      "type": "stat",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 브로커 자원 알람의 연결 차단입니다. 요청 큐 200건 포화나 제안된 발행 보류 상태와 동일하지 않습니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 64,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "profiling_publish_connection_blocked{job=\"spring\",instance=~\"$be_instance\"}",
+          "legendFormat": "{{instance}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 19,
+      "title": "BE / 결과 처리 시간 — 평균·95백분위수",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 결과 리스너 처리 시간이며 DB 처리·재시도·수신 확인 경로를 포함합니다. AI 분석이나 전체 왕복 시간은 아닙니다. 오류 처리도 타이머에 포함됩니다. 95백분위수는 히스토그램 설정 적용 후 BE 재시작부터 수집하며 과거 값은 복원하지 않습니다. 처리 표본이 없으면 0 대신 No data로 표시합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance) (rate(profiling_result_processing_seconds_sum{job=\"spring\",instance=~\"$be_instance\"}[$__rate_interval])) / sum by (instance) (rate(profiling_result_processing_seconds_count{job=\"spring\",instance=~\"$be_instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} / 평균",
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (instance, le) (rate(profiling_result_processing_seconds_bucket{job=\"spring\",instance=~\"$be_instance\"}[$__rate_interval])))",
+          "legendFormat": "{{instance}} / 95백분위수",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 20,
+      "title": "BE / 선택 구간 결과 처리 건수",
+      "type": "table",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 선택한 시간 구간의 카운터 증가량입니다. RECORDED는 최종 결과 기록이며 업무 성공만 뜻하지 않습니다. ack·RECORDED 등은 같은 메시지에서 함께 증가하므로 합산하지 않습니다. 표본 기반 추정으로 소수점이 생길 수 있고 시작 전 첫 표본이 없으면 초기 건수가 누락될 수 있습니다. 정확한 실험 건수는 DB로 검증합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 72,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance, outcome) (increase(profiling_result_delivery_total{job=\"spring\",instance=~\"$be_instance\"}[$__range]))",
+          "legendFormat": "{{instance}} / {{outcome}}",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "id": 21,
+      "title": "DB / 발행 후 결과 대기 작업",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. PUBLISHED·WAITING 작업 수이며 AI 분석 중인 작업도 포함합니다. 결과 큐 Ready와 다릅니다. DB 집계 주기 60초이며 모든 실험을 합친 값입니다. 아래 집계 상태와 함께 확인합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (instance) (profiling_result_waiting_jobs{job=\"spring\",instance=~\"$be_instance\"})",
+          "legendFormat": "{{instance}} / 결과 대기",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 22,
+      "title": "DB / 결과 대기 집계 상태",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 결과 대기 DB 조회의 마지막 성공 여부입니다. 0 또는 No data이면 대기 건수를 정상값으로 판단하지 않습니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 80,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "profiling_result_waiting_sample_ok{job=\"spring\",instance=~\"$be_instance\"}",
+          "legendFormat": "{{instance}} / 집계 성공 1·실패 0",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 23,
+      "title": "DB / 결과 대기 집계 경과",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 마지막 성공한 결과 대기 DB 집계 이후 경과 시간입니다. 집계 주기는 60초입니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 88,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "profiling_result_waiting_sample_age_seconds{job=\"spring\",instance=~\"$be_instance\"}",
+          "legendFormat": "{{instance}} / 마지막 성공 후 경과",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 24,
+      "title": "DB / 연결 풀 사용·대기",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. BE 전체 DB 연결 풀 지표입니다. 프로파일링 전용 사용량이 아니며 다른 요청도 포함합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 88,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "hikaricp_connections_active{job=\"spring\",instance=~\"$be_instance\"}",
+          "legendFormat": "{{instance}} / {{pool}} / 사용 중",
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "hikaricp_connections_pending{job=\"spring\",instance=~\"$be_instance\"}",
+          "legendFormat": "{{instance}} / {{pool}} / 연결 대기",
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "hikaricp_connections_max{job=\"spring\",instance=~\"$be_instance\"}",
+          "legendFormat": "{{instance}} / {{pool}} / 최대 연결",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 25,
+      "title": "DB / 평균 연결 획득 시간",
+      "type": "timeseries",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. BE 전체 DB 연결 획득 평균 시간입니다. 쿼리 실행 시간은 아닙니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 96,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance, pool) (rate(hikaricp_connections_acquire_seconds_sum{job=\"spring\",instance=~\"$be_instance\"}[$__rate_interval])) / sum by (instance, pool) (rate(hikaricp_connections_acquire_seconds_count{job=\"spring\",instance=~\"$be_instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance}} / {{pool}} / 평균 획득 시간",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 26,
+      "title": "DB / 선택 구간 연결 시간 초과",
+      "type": "table",
+      "description": "BE instance 변수를 따릅니다. 환경·클러스터·vhost 변수는 RabbitMQ 패널에만 적용됩니다. 선택한 시간 구간에서 BE 전체 DB 연결 획득 시간 초과의 추정 증가량입니다. 프로파일링 외 요청도 포함합니다.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gift-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 96,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (instance, pool) (increase(hikaricp_connections_timeout_total{job=\"spring\",instance=~\"$be_instance\"}[$__range]))",
+          "legendFormat": "{{instance}} / {{pool}} / 시간 초과",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
       }
     }
   ]

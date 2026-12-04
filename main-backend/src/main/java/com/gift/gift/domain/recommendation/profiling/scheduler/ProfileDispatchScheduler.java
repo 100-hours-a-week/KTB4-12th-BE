@@ -24,7 +24,7 @@ public class ProfileDispatchScheduler {
 
     @Scheduled(
             fixedDelayString =
-                    "${app.ai-profile.dispatch-interval:PT1M}"
+                    "${app.ai-profile.dispatch-interval:PT15S}"
     )
     public void dispatchProfiles() {
         try {

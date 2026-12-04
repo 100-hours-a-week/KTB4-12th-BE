@@ -1,0 +1,125 @@
+rule_files: [profiling-alerts.yml]
+evaluation_interval: 15s
+tests:
+  - name: publication-pause-requires-one-minute-and-clears
+    interval: 15s
+    input_series:
+      - series: 'profiling_publish_control_paused{environment="local",cluster="gift-local",instance="be-1"}'
+        values: '1x4 0 0'
+      - series: 'profiling_publish_control_paused{environment="staging",cluster="gift",instance="be-2"}'
+        values: '0x6'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: ProfilingPublishPaused
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ProfilingPublishPaused
+        exp_alerts:
+          - exp_labels: {environment: local, cluster: gift-local, instance: be-1, severity: warning, component: profiling}
+            exp_annotations:
+              summary: "프로파일링 신규 요청 발행이 보류되고 있습니다."
+              description: "발행 보류 사유와 DB 대기 작업을 확인하세요. 보류를 일반 발행 실패로 처리하지 마세요."
+      - eval_time: 90s
+        alertname: ProfilingPublishPaused
+        exp_alerts: []
+  - name: full-queues-require-continuous-thirty-seconds-and-resolve
+    interval: 15s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="local",cluster="gift-local",vhost="gift",queue="profiling.request",instance="rabbit-1"}'
+        values: '200 200 200 0 0'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="local",cluster="gift-local",vhost="gift",queue="profiling.request",instance="rabbit-2"}'
+        values: '200 200 200 0 0'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="staging",cluster="gift",vhost="gift",queue="profiling.request"}'
+        values: '199x4'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="local",cluster="gift-local",vhost="gift",queue="profiling.result"}'
+        values: '50 50 50 0 0'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: ProfilingRequestQueueFull
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: ProfilingRequestQueueFull
+        exp_alerts:
+          - exp_labels: {environment: local, cluster: gift-local, vhost: gift, queue: profiling.request, severity: critical, component: profiling}
+            exp_annotations:
+              summary: "요청 큐 상한 도달 상태가 지속되고 있습니다."
+              current_ready: "200"
+              description: "신규 요청 발행 보류와 AI 소비 상태를 확인하세요. 대기 메시지를 삭제하지 마세요."
+      - eval_time: 45s
+        alertname: ProfilingRequestQueueFull
+        exp_alerts: []
+      - eval_time: 15s
+        alertname: ProfilingResultQueueFull
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: ProfilingResultQueueFull
+        exp_alerts:
+          - exp_labels: {environment: local, cluster: gift-local, vhost: gift, queue: profiling.result, severity: critical, component: profiling}
+            exp_annotations:
+              summary: "결과 큐 상한 도달 상태가 지속되고 있습니다."
+              current_ready: "50"
+              description: "BE 결과 소비·DB 상태·앞단 발행 보류를 확인하세요. AI 결과 발행 실패 여부도 확인하세요."
+      - eval_time: 45s
+        alertname: ProfilingResultQueueFull
+        exp_alerts: []
+  - name: interrupted-spikes-and-below-capacity-do-not-fire
+    interval: 15s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",queue="profiling.request"}'
+        values: '200 0 200 0 0'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",queue="profiling.result"}'
+        values: '49x4'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ProfilingRequestQueueFull
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ProfilingRequestQueueFull
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ProfilingResultQueueFull
+        exp_alerts: []
+  - name: request-warning-includes-exact-threshold-but-does-not-sum-replicas
+    interval: 15s
+    input_series:
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="local",cluster="gift-local",vhost="gift",queue="profiling.request",instance="rabbit-1"}'
+        values: '160x4'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="local",cluster="gift-local",vhost="gift",queue="profiling.request",instance="rabbit-2"}'
+        values: '159x4'
+      - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="staging",cluster="gift",vhost="gift",queue="profiling.request"}'
+        values: '159x4'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: ProfilingRabbitReadyBacklog
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ProfilingRabbitReadyBacklog
+        exp_alerts:
+          - exp_labels: {environment: local, cluster: gift-local, vhost: gift, queue: profiling.request, severity: warning, component: profiling}
+            exp_annotations:
+              summary: "요청 큐가 건수 상한에 접근했습니다."
+              current_ready: "160"
+              description: "AI 소비 상태와 요청 발행 보류 여부를 확인하세요."
+  - name: only-current-unsafe-consumer-pause-fires-and-clears
+    interval: 15s
+    input_series:
+      - series: 'profiling_result_consumer_paused{instance="be-1",reason="CONFIGURATION"}'
+        values: '1x4 0 0'
+      - series: 'profiling_result_consumer_paused{instance="be-2",reason="MANUAL"}'
+        values: '1x6'
+      - series: 'profiling_result_consumer_paused{instance="be-3",reason="TRANSIENT_DB"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: ProfilingResultConsumerManualRecoveryRequired
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ProfilingResultConsumerManualRecoveryRequired
+        exp_alerts:
+          - exp_labels: {instance: be-1, reason: CONFIGURATION, queue: profiling.result, severity: critical, component: profiling}
+            exp_annotations:
+              summary: "결과 소비에 운영자 확인과 수동 회복이 필요합니다."
+              description: "중지 사유를 해결한 후 기존 수동 재개 절차로 복구하세요. 원인 확인 없이 반복 재개하지 마세요."
+      - eval_time: 90s
+        alertname: ProfilingResultConsumerManualRecoveryRequired
+        exp_alerts: []

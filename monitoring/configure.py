@@ -9,29 +9,166 @@ from urllib.parse import urlsplit
 def alertmanager_config(webhook, discord_enabled=False):
     if any(char in webhook for char in "\r\n\0"):
         raise ValueError("Local webhook must contain no line breaks")
-    url = urlsplit(webhook)
-    if (url.scheme != "http" or url.hostname not in {
-            "localhost", "127.0.0.1", "host.docker.internal", "host.testcontainers.internal"}
-            or url.username or url.password or url.query or url.fragment):
-        raise ValueError("Local verification requires an HTTP webhook on a local host without credentials")
-    route = {"receiver": "local-verification", "group_by": ["alertname"],
-             "group_wait": "10s", "group_interval": "10s", "repeat_interval": "4h"}
-    receivers = [{"name": "local-verification", "webhook_configs": [
-        {"url": webhook, "send_resolved": True}]}]
-    if discord_enabled:
-        route["routes"] = [{
-            "receiver": "be-error-discord",
-            "matchers": [
-                'component="payment-rabbitmq"',
-                'alertname=~"PaymentRabbitDLQ.*|PaymentRabbitDeliveryLimitExceeded|PaymentRabbitQueueDepth.*"',
-            ],
-            "group_by": ["alertname", "queue"],
-        }]
-        receivers.append({"name": "be-error-discord", "discord_configs": [
-            {"webhook_url_file": "/etc/alertmanager/discord-webhook", "send_resolved": True}
-        ]})
-    return {"route": route, "receivers": receivers}
 
+    url = urlsplit(webhook)
+    if (
+        url.scheme != "http"
+        or url.hostname not in {
+            "localhost",
+            "127.0.0.1",
+            "host.docker.internal",
+            "host.testcontainers.internal",
+        }
+        or url.username
+        or url.password
+        or url.query
+        or url.fragment
+    ):
+        raise ValueError(
+            "Local verification requires an HTTP webhook "
+            "on a local host without credentials"
+        )
+
+    route = {
+        "receiver": "local-verification",
+        "group_by": ["alertname"],
+        "group_wait": "10s",
+        "group_interval": "10s",
+        "repeat_interval": "4h",
+    }
+
+    receivers = [
+        {
+            "name": "local-verification",
+            "webhook_configs": [
+                {
+                    "url": webhook,
+                    "send_resolved": True,
+                }
+            ],
+        }
+    ]
+
+    inhibit_rules = [
+        {
+            "source_matchers": [
+                'component="profiling"',
+                'severity="critical"',
+                'alertname=~"ProfilingRequestQueueFull|ProfilingResultQueueFull"',
+            ],
+            "target_matchers": [
+                'component="profiling"',
+                'alertname=~"ProfilingRabbitReadyBacklog|ProfilingResultReadyBacklog"',
+            ],
+            "equal": [
+                "environment",
+                "cluster",
+                "vhost",
+                "queue",
+            ],
+        }
+    ]
+
+    if discord_enabled:
+        profiling_alerts = (
+            "ProfilingRequestQueueFull"
+            "|ProfilingResultQueueFull"
+            "|ProfilingRabbitReadyBacklog"
+            "|ProfilingResultReadyBacklog"
+            "|ProfilingQueueWithoutConsumers"
+            "|ProfilingDeadLetterBacklog"
+            "|ProfilingPublishPaused"
+            "|ProfilingPublishBlocked"
+            "|ProfilingResultConsumerManualRecoveryRequired"
+            "|ProfilingPublishDbRecordFailure"
+            "|ProfilingPublishBacklog"
+        )
+
+        route["routes"] = [
+            {
+                "receiver": "be-error-discord",
+                "matchers": [
+                    'component="payment-rabbitmq"',
+                    'alertname=~"PaymentRabbitDLQ.*|PaymentRabbitDeliveryLimitExceeded|PaymentRabbitQueueDepth.*"',
+                ],
+                "group_by": ["alertname", "queue"],
+            },
+            {
+                "receiver": "profiling-discord",
+                "matchers": [
+                    'component="profiling"',
+                    f'alertname=~"{profiling_alerts}"',
+                ],
+                "group_by": [
+                    "alertname",
+                    "environment",
+                    "cluster",
+                    "vhost",
+                    "queue",
+                ],
+                "group_wait": "10s",
+                "group_interval": "1m",
+                "repeat_interval": "4h",
+            },
+        ]
+
+        receivers.append(
+            {
+                "name": "be-error-discord",
+                "discord_configs": [
+                    {
+                        "webhook_url_file": "/etc/alertmanager/discord-webhook",
+                        "send_resolved": True,
+                    }
+                ],
+            }
+        )
+
+        receivers.append(
+            {
+                "name": "profiling-discord",
+                "discord_configs": [
+                    {
+                        "webhook_url_file": "/etc/alertmanager/discord-webhook",
+                        "send_resolved": True,
+                        "title": (
+                            '[프로파일링 MQ · '
+                            '{{ if eq .Status "firing" }}발생{{ else }}해소{{ end }}] '
+                            "{{ .CommonLabels.alertname }}"
+                        ),
+                        "message": (
+                            "환경: {{ .CommonLabels.environment }}\n"
+                            "클러스터: {{ .CommonLabels.cluster }}\n"
+                            "가상 호스트: {{ .CommonLabels.vhost }}\n"
+                            "큐: {{ .CommonLabels.queue }}\n"
+                            "{{ range $index, $alert := .Alerts }}"
+                            "{{ if lt $index 3 }}\n"
+                            "- {{ $alert.Annotations.summary }}\n"
+                            "{{ with $alert.Labels.instance }}인스턴스: {{ . }}\n{{ end }}"
+                            "{{ with $alert.Labels.reason }}원인: {{ . }}\n{{ end }}"
+                            "{{ with $alert.Annotations.current_ready }}Ready: {{ . }}건\n{{ end }}"
+                            "{{ with $alert.Annotations.description }}{{ . }}\n{{ end }}"
+                            "{{ end }}"
+                            "{{ end }}"
+                            "{{ if gt (len .Alerts) 3 }}"
+                            "\n추가 경보는 모니터링 화면에서 확인하세요.\n"
+                            "{{ end }}"
+                            "\n조치 기준: "
+                            "https://app.notion.com/p/42b1885e7728802d9555d6cf433bc904\n"
+                            "{{ if eq .Status \"resolved\" }}"
+                            "\n해당 경보 조건이 해제되었습니다. 전체 작업 완료를 뜻하지 않습니다."
+                            "{{ end }}"
+                        ),
+                    }
+                ],
+            }
+        )
+
+    return {
+        "route": route,
+        "receivers": receivers,
+        "inhibit_rules": inhibit_rules,
+    }
 
 def validate_discord_webhook(webhook):
     if any(char in webhook for char in "\r\n\0"):
@@ -120,6 +257,24 @@ def configure():
         (runtime / "alertmanager.yml").write_text(
             json.dumps(alertmanager_config(webhook, bool(discord_webhook)), indent=2) + "\n"
         )
+    monitoring_environment = os.environ.get(
+        "MONITORING_ENVIRONMENT",
+        "local",
+    )
+    monitoring_cluster = os.environ.get(
+        "MONITORING_CLUSTER",
+        "gift-local",
+    )
+
+    for label_value in (monitoring_environment, monitoring_cluster):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", label_value):
+            raise ValueError("Invalid monitoring environment or cluster")
+
+    for job in jobs:
+        for target_group in job.get("static_configs", []):
+            labels = target_group.setdefault("labels", {})
+            labels.setdefault("environment", monitoring_environment)
+            labels.setdefault("cluster", monitoring_cluster)
     discord_webhook_file.write_text(discord_webhook)
     (runtime / "prometheus.yml").write_text(json.dumps(config, indent=2) + "\n")
     (runtime / "monitoring-password").write_text(password)

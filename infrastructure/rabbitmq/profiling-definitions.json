@@ -18,6 +18,7 @@
       "apply-to": "quorum_queues",
       "priority": 100,
       "definition": {
+        "max-length": 50,
         "dead-letter-exchange": "profiling.exchange",
         "dead-letter-routing-key": "profiling.result.failed",
         "dead-letter-strategy": "at-least-once",
