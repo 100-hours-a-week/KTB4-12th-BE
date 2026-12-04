@@ -112,13 +112,51 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s monitoring -p 'test_*.py'
           docker run --rm --entrypoint promtool \
             -v "$PWD/monitoring:/rules:ro" prom/prometheus:v3.15.0 \
-            test rules /rules/profiling-alerts.test.yml
+            test rules /rules/profiling-alerts.test.yml /rules/profiling-notification-alerts.test.yml
           docker run --rm --entrypoint promtool \
             -v "$PWD/monitoring:/rules:ro" prom/prometheus:v3.15.0 \
             check rules /rules/payment-rabbitmq-alerts.yml
           docker run --rm --entrypoint promtool \
             -v "$PWD/monitoring:/rules:ro" prom/prometheus:v3.15.0 \
             test rules /rules/product-view-alerts.test.yml
+
+      - name: Validate Alertmanager configuration and Discord routing without sending
+        shell: bash
+        env:
+          MONITORING_PASSWORD: ci-monitoring-password-32-characters-only
+          MYSQL_EXPORTER_USER: monitoring
+          MYSQL_EXPORTER_PASSWORD: ci-test-only
+          PROFILING_MONITORING_ENABLED: 'true'
+          RABBITMQ_METRICS_TARGET: rabbitmq:15692
+          ALERTMANAGER_DISCORD_WEBHOOK_URL: https://discord.com/api/webhooks/123/ci-test-only
+          MONITORING_ENVIRONMENT: ci
+          MONITORING_CLUSTER: gift-ci
+        run: |
+          export ALERT_CONFIG_DIR="$(mktemp -d)"
+          trap 'rm -rf "$ALERT_CONFIG_DIR"' EXIT
+          python3 - <<'PY'
+          import importlib.util
+          import os
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location("configure", "monitoring/configure.py")
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          module.__file__ = str(Path(os.environ["ALERT_CONFIG_DIR"]) / "configure.py")
+          module.configure()
+          PY
+          AMTOOL=(docker run --rm --entrypoint amtool
+            -v "$ALERT_CONFIG_DIR/runtime.tmp/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro"
+            -v "$ALERT_CONFIG_DIR/runtime.tmp/alertmanager-discord-webhook:/etc/alertmanager/discord-webhook:ro"
+            prom/alertmanager:v0.34.2)
+          "${AMTOOL[@]}" check-config /etc/alertmanager/alertmanager.yml
+          "${AMTOOL[@]}" config routes test --config.file=/etc/alertmanager/alertmanager.yml \
+            --verify.receivers=profiling-discord component=profiling alertname=ProfilingRequestQueueFull
+          "${AMTOOL[@]}" config routes test --config.file=/etc/alertmanager/alertmanager.yml \
+            --verify.receivers=profiling-discord component=profiling alertname=ProfilingDeadLetterBacklog
+          "${AMTOOL[@]}" config routes test --config.file=/etc/alertmanager/alertmanager.yml \
+            --verify.receivers=be-error-discord component=payment-rabbitmq alertname=PaymentRabbitDLQBacklog
+          "${AMTOOL[@]}" config routes test --config.file=/etc/alertmanager/alertmanager.yml \
+            --verify.receivers=local-verification component=unrelated alertname=UnrelatedAlert
 
       - name: Upload test reports
         if: always()

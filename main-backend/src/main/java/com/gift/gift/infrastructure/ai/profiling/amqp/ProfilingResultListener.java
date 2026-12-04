@@ -9,6 +9,7 @@ import java.util.function.LongSupplier;
 
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.ShutdownSignalException;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -85,6 +86,16 @@ public class ProfilingResultListener implements
                 listener -> !listener.isHalted()
                         && listener.container.isRunning() ? 1 : 0
         );
+
+        for (Reason candidate : Reason.values()) {
+            Gauge.builder(
+                    "profiling.result.consumer.paused",
+                    this,
+                    listener -> listener.isPausedFor(candidate) ? 1.0 : 0.0
+            )
+                    .tag("reason", candidate.name())
+                    .register(meters);
+        }
     }
 
     @Override
@@ -323,6 +334,12 @@ public class ProfilingResultListener implements
     public boolean isHalted() {
         synchronized (gate) {
             return state != State.RUNNING && state != State.STARTING;
+        }
+    }
+
+    private boolean isPausedFor(Reason candidate) {
+        synchronized (gate) {
+            return active && state == State.PAUSED && reason == candidate;
         }
     }
 

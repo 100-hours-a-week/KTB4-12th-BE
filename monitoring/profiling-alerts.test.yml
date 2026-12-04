@@ -47,12 +47,12 @@ tests:
         exp_alerts:
           - exp_labels: {environment: production, cluster: gift, vhost: gift, queue: profiling.request, severity: warning, component: profiling}
             exp_annotations:
-              summary: "Profiling request queue approaches its capacity"
-              description: "Inspect AI consumption and BE publication control."
+              summary: "요청 큐가 건수 상한에 접근했습니다."
+              current_ready: "160"
+              description: "AI 소비 상태와 요청 발행 보류 여부를 확인하세요."
       - eval_time: 3m
         alertname: ProfilingRabbitReadyBacklog
         exp_alerts: []
-  # 결과 큐는 1건도 1분간 지속하면 조사하며, 짧은 적체는 경보하지 않는다.
   - interval: 30s
     input_series:
       - series: 'rabbitmq_detailed_queue_messages_ready{job="rabbitmq-queues",environment="production",cluster="gift",vhost="gift",queue="profiling.result",instance="rabbit-1"}'
@@ -70,8 +70,9 @@ tests:
         exp_alerts:
           - exp_labels: {environment: production, cluster: gift, vhost: gift, queue: profiling.result, severity: warning, component: profiling}
             exp_annotations:
-              summary: "Profiling results remain queued"
-              description: "Inspect BE result consumption and DB health."
+              summary: "결과 큐에 대기 메시지가 지속되고 있습니다."
+              current_ready: "1"
+              description: "BE 결과 소비와 DB 상태를 확인하세요. 지연만으로 요청을 재발행하지 마세요."
       - eval_time: 3m
         alertname: ProfilingResultReadyBacklog
         exp_alerts: []
@@ -98,8 +99,8 @@ tests:
         exp_alerts:
           - exp_labels: {vhost: gift, queue: profiling.request, severity: warning, component: profiling}
             exp_annotations:
-              summary: "Profiling queue has messages but no consumers"
-              description: "Inspect AI or BE. Silence planned maintenance."
+              summary: "Profiling queue has waiting messages but no consumers"
+              description: "Request queue: inspect AI. Result queue: inspect BE. Check feature flags and manual stops; silence planned maintenance. This is not an automatic resume trigger."
       - eval_time: 3m
         alertname: ProfilingQueueWithoutConsumers
         exp_alerts: []
@@ -133,8 +134,8 @@ tests:
         exp_alerts:
           - exp_labels: {instance: be-1, severity: warning, component: profiling}
             exp_annotations:
-              summary: "Profiling request publication remains paused"
-              description: "Inspect the reason label, DB and both queues."
+              summary: "프로파일링 신규 요청 발행이 보류되고 있습니다."
+              description: "발행 보류 사유와 DB 대기 작업을 확인하세요. 보류를 일반 발행 실패로 처리하지 마세요."
       - eval_time: 4m
         alertname: ProfilingPublishPaused
         exp_alerts: []
