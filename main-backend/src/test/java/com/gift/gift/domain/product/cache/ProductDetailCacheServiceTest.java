@@ -1,14 +1,18 @@
 package com.gift.gift.domain.product.cache;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 import com.gift.gift.domain.product.exception.ProductException;
@@ -28,17 +32,28 @@ class ProductDetailCacheServiceTest {
     private SimpleMeterRegistry registry;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         products = mock(ProductRepository.class);
         cache = mock(ProductDetailCacheRepository.class);
         imageUrls = mock(ImageUrlProvider.class);
         registry = new SimpleMeterRegistry();
 
+        RedissonClient redisson = mock(RedissonClient.class);
+        RLock lock = mock(RLock.class);
+        when(redisson.getLock(anyString())).thenReturn(lock);
+        when(lock.tryLock(anyLong(), anyLong(), any(TimeUnit.class)))
+                .thenReturn(true);
+
         service = new ProductDetailCacheService(
                 products,
                 cache,
                 imageUrls,
-                new ProductDetailCacheMetrics(registry)
+                new ProductDetailCacheMetrics(registry),
+                new SingleFlightCacheLoader(
+                        redisson,
+                        Duration.ofMillis(300),
+                        Duration.ofSeconds(5)
+                )
         );
     }
 

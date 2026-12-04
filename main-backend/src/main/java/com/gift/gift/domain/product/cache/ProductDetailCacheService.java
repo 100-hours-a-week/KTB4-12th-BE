@@ -30,6 +30,7 @@ public class ProductDetailCacheService {
     private final ProductDetailCacheRepository cacheRepository;
     private final ImageUrlProvider imageUrlProvider;
     private final ProductDetailCacheMetrics metrics;
+    private final SingleFlightCacheLoader singleFlightCacheLoader;
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ProductDetailResponse getProductDetail(Long productId) {
@@ -84,8 +85,28 @@ public class ProductDetailCacheService {
 
         metrics.read("miss");
 
-        ProductDetailCache loaded = loadFromDatabase(productId);
+        return singleFlightCacheLoader.loadOnce(
+                ProductCacheKeys.detail(productId),
+                () -> findCachedAgain(productId),
+                () -> loadFromDatabase(productId),
+                this::saveToCache
+        );
+    }
 
+    private Optional<ProductDetailCache> findCachedAgain(Long productId) {
+        try {
+            return cacheRepository.findById(productId);
+        } catch (DataAccessException exception) {
+            log.warn(
+                    "상품 캐시 재조회 실패. DB로 조회합니다. productId={}",
+                    productId,
+                    exception
+            );
+            return Optional.empty();
+        }
+    }
+
+    private void saveToCache(ProductDetailCache loaded) {
         try {
             metrics.time(ProductDetailCacheMetrics.Stage.CACHE_WRITE, () -> {
                 cacheRepository.save(loaded);
@@ -97,12 +118,10 @@ public class ProductDetailCacheService {
             metrics.write("error");
             log.warn(
                     "상품 캐시 저장 실패. DB 조회 결과를 반환합니다. productId={}",
-                    productId,
+                    loaded.productId(),
                     exception
             );
         }
-
-        return loaded;
     }
 
     private ProductDetailCache loadFromDatabase(Long productId) {
