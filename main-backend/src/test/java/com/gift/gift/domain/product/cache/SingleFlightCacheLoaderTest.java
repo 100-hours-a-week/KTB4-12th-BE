@@ -15,6 +15,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,8 @@ class SingleFlightCacheLoaderTest {
 
     private RLock lock;
     private SingleFlightCacheLoader singleFlight;
+    private SimpleMeterRegistry registry;
+    private ProductDetailLockMetrics lockMetrics;
     private Supplier<Optional<String>> cachedReader;
     private Supplier<String> databaseLoader;
     private Consumer<String> cacheWriter;
@@ -39,6 +42,8 @@ class SingleFlightCacheLoaderTest {
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
+        registry = new SimpleMeterRegistry();
+        lockMetrics = new ProductDetailLockMetrics(registry);
         RedissonClient redisson = mock(RedissonClient.class);
         lock = mock(RLock.class);
         when(redisson.getLock(LOCK_KEY)).thenReturn(lock);
@@ -46,7 +51,8 @@ class SingleFlightCacheLoaderTest {
         singleFlight = new SingleFlightCacheLoader(
                 redisson,
                 Duration.ofMillis(300),
-                Duration.ofSeconds(5)
+                Duration.ofSeconds(5),
+                lockMetrics
         );
         cachedReader = mock(Supplier.class);
         databaseLoader = mock(Supplier.class);
@@ -65,6 +71,10 @@ class SingleFlightCacheLoaderTest {
         verify(databaseLoader, never()).get();
         verify(cacheWriter, never()).accept(any());
         verify(lock).unlock();
+        assertThat(lockCount("waiter_hit")).isEqualTo(1);
+        assertThat(unlockCount("released")).isEqualTo(1);
+        assertThat(waitTimerCount()).isEqualTo(1);
+        assertThat(holdTimerCount()).isEqualTo(1);
     }
 
     @Test
@@ -80,6 +90,10 @@ class SingleFlightCacheLoaderTest {
         verify(databaseLoader, times(1)).get();
         verify(cacheWriter).accept("loaded");
         verify(lock).unlock();
+        assertThat(lockCount("leader")).isEqualTo(1);
+        assertThat(unlockCount("released")).isEqualTo(1);
+        assertThat(waitTimerCount()).isEqualTo(1);
+        assertThat(holdTimerCount()).isEqualTo(1);
     }
 
     @Test
@@ -94,6 +108,10 @@ class SingleFlightCacheLoaderTest {
         verify(databaseLoader, never()).get();
         verify(cacheWriter, never()).accept(any());
         verify(lock, never()).unlock();
+        assertThat(lockCount("timeout_hit")).isEqualTo(1);
+        assertThat(unlockCount("released")).isZero();
+        assertThat(waitTimerCount()).isEqualTo(1);
+        assertThat(holdTimerCount()).isZero();
     }
 
     @Test
@@ -108,6 +126,9 @@ class SingleFlightCacheLoaderTest {
         assertThat(result).isEqualTo("loaded");
         verify(cacheWriter, never()).accept(any());
         verify(lock, never()).unlock();
+        assertThat(lockCount("timeout_db")).isEqualTo(1);
+        assertThat(waitTimerCount()).isEqualTo(1);
+        assertThat(holdTimerCount()).isZero();
     }
 
     @Test
@@ -122,6 +143,8 @@ class SingleFlightCacheLoaderTest {
         assertThat(result).isEqualTo("loaded");
         verify(cachedReader, never()).get();
         verify(cacheWriter, never()).accept(any());
+        assertThat(lockCount("lock_error")).isEqualTo(1);
+        assertThat(waitTimerCount()).isEqualTo(1);
     }
 
     @Test
@@ -137,6 +160,8 @@ class SingleFlightCacheLoaderTest {
             assertThat(result).isEqualTo("loaded");
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
             verify(cacheWriter, never()).accept(any());
+            assertThat(lockCount("lock_error")).isEqualTo(1);
+            assertThat(waitTimerCount()).isEqualTo(1);
         } finally {
             Thread.interrupted();
         }
@@ -170,6 +195,11 @@ class SingleFlightCacheLoaderTest {
 
         assertThat(result).isEqualTo("loaded");
         verify(cacheWriter).accept("loaded");
+        assertThat(lockCount("leader")).isEqualTo(1);
+        assertThat(unlockCount("lease_expired")).isEqualTo(1);
+        assertThat(unlockCount("released")).isZero();
+        assertThat(waitTimerCount()).isEqualTo(1);
+        assertThat(holdTimerCount()).isEqualTo(1);
     }
 
     @Test
@@ -178,11 +208,47 @@ class SingleFlightCacheLoaderTest {
         RedissonClient redisson = mock(RedissonClient.class);
 
         assertThatThrownBy(() -> new SingleFlightCacheLoader(
-                redisson, Duration.ZERO, Duration.ofSeconds(5)))
+                redisson, Duration.ZERO, Duration.ofSeconds(5), lockMetrics))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SingleFlightCacheLoader(
-                redisson, Duration.ofMillis(300), Duration.ofSeconds(-1)))
+                redisson, Duration.ofMillis(300), Duration.ofSeconds(-1), lockMetrics))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("락 결과 카운터와 대기·유지 타이머를 초기값 0으로 등록한다")
+    void lockMetrics_registersMetersBeforeFirstUse() {
+        for (String result : List.of("leader", "waiter_hit", "timeout_hit", "timeout_db", "lock_error")) {
+            assertThat(lockCount(result)).isZero();
+        }
+        for (String result : List.of("released", "lease_expired", "unlock_error")) {
+            assertThat(unlockCount(result)).isZero();
+        }
+
+        assertThat(waitTimerCount()).isZero();
+        assertThat(holdTimerCount()).isZero();
+        assertThat(registry.get("gift.product.detail.lock.wait").timer().max(TimeUnit.MILLISECONDS))
+                .isZero();
+        assertThat(registry.get("gift.product.detail.lock.hold").timer().max(TimeUnit.MILLISECONDS))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("일반 락 해제 예외를 unlock_error로 한 번 기록하고 로더 결과는 반환한다")
+    void unlockError_isRecordedWithoutHidingLoadedValue() throws Exception {
+        when(lock.tryLock(anyLong(), anyLong(), any(TimeUnit.class))).thenReturn(true);
+        when(cachedReader.get()).thenReturn(Optional.empty());
+        when(databaseLoader.get()).thenReturn("loaded");
+        doThrow(new IllegalStateException("unlock failure")).when(lock).unlock();
+
+        String result = singleFlight.loadOnce(CACHE_KEY, cachedReader, databaseLoader, cacheWriter);
+
+        assertThat(result).isEqualTo("loaded");
+        assertThat(lockCount("leader")).isEqualTo(1);
+        assertThat(unlockCount("unlock_error")).isEqualTo(1);
+        assertThat(unlockCount("released")).isZero();
+        assertThat(waitTimerCount()).isEqualTo(1);
+        assertThat(holdTimerCount()).isEqualTo(1);
     }
 
     @Test
@@ -201,7 +267,8 @@ class SingleFlightCacheLoaderTest {
         SingleFlightCacheLoader concurrentLoader = new SingleFlightCacheLoader(
                 redisson,
                 Duration.ofSeconds(3),
-                Duration.ofSeconds(5)
+                Duration.ofSeconds(5),
+                lockMetrics
         );
 
         AtomicReference<String> cachedValue = new AtomicReference<>();
@@ -251,5 +318,21 @@ class SingleFlightCacheLoaderTest {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(exception);
         }
+    }
+
+    private double lockCount(String result) {
+        return registry.get("gift.product.detail.lock").tag("result", result).counter().count();
+    }
+
+    private double unlockCount(String result) {
+        return registry.get("gift.product.detail.lock.unlock").tag("result", result).counter().count();
+    }
+
+    private long waitTimerCount() {
+        return registry.get("gift.product.detail.lock.wait").timer().count();
+    }
+
+    private long holdTimerCount() {
+        return registry.get("gift.product.detail.lock.hold").timer().count();
     }
 }
