@@ -135,7 +135,7 @@ app:
       detail-cache:
         ttl: ${PRODUCT_DETAIL_CACHE_TTL:2h}
       single-flight:
-        wait-time: ${PRODUCT_SINGLE_FLIGHT_WAIT_TIME:300ms}
+        wait-time: ${PRODUCT_SINGLE_FLIGHT_WAIT_TIME:500ms}
         lease-time: ${PRODUCT_SINGLE_FLIGHT_LEASE_TIME:5s}
       recent-view:
         ttl: ${PRODUCT_RECENT_VIEW_TTL:24h}

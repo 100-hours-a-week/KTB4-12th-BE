@@ -28,7 +28,7 @@ public class SingleFlightCacheLoader {
 
     public SingleFlightCacheLoader(
             @Qualifier("productRedissonClient") RedissonClient redissonClient,
-            @Value("${app.redis.product.single-flight.wait-time:300ms}") Duration waitTime,
+            @Value("${app.redis.product.single-flight.wait-time:500ms}") Duration waitTime,
             @Value("${app.redis.product.single-flight.lease-time:5s}") Duration leaseTime,
             ProductDetailLockMetrics lockMetrics
     ) {
