@@ -49,6 +49,9 @@ public class Product extends BaseTimeEntity {
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;
 
+    @Column(name = "metadata_version", nullable = false, updatable = false)
+    private Long metadataVersion = 0L;
+
     public Product(
             Category category,
             String name,

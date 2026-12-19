@@ -19,27 +19,43 @@ public class ProductDetailCacheRepository {
 
     private static final DefaultRedisScript<Long> SAVE_SCRIPT =
             new DefaultRedisScript<>("""
-                    local ttl = tonumber(ARGV[1])
-                    if not ttl or ttl <= 0 then
-                        return redis.error_reply('TTL must be positive')
+                local ttl = tonumber(ARGV[1])
+                if not ttl or ttl <= 0 then
+                    return redis.error_reply('TTL must be positive')
+                end
+
+                local incoming = ARGV[9]
+                if not string.match(incoming, '^%d+$') then
+                    return redis.error_reply('Metadata version must be non-negative')
+                end
+
+                local existing = redis.call('HGET', KEYS[1], 'metadataVersion')
+                if existing and string.match(existing, '^%d+$') then
+                    existing = string.gsub(existing, '^0+', '')
+                    incoming = string.gsub(incoming, '^0+', '')
+                    if #existing > #incoming
+                            or (#existing == #incoming and existing > incoming) then
+                        return 2
                     end
+                end
 
-                    redis.call('DEL', KEYS[1])
+                redis.call('DEL', KEYS[1])
 
-                    redis.call('HSET', KEYS[1],
-                        'productId', ARGV[2],
-                        'brandName', ARGV[3],
-                        'productName', ARGV[4],
-                        'unitPrice', ARGV[5],
-                        'images', ARGV[6]
-                    )
+                redis.call('HSET', KEYS[1],
+                    'productId', ARGV[2],
+                    'brandName', ARGV[3],
+                    'productName', ARGV[4],
+                    'unitPrice', ARGV[5],
+                    'images', ARGV[6],
+                    'metadataVersion', ARGV[9]
+                )
 
-                    if ARGV[7] == '1' then
-                        redis.call('HSET', KEYS[1], 'description', ARGV[8])
-                    end
+                if ARGV[7] == '1' then
+                    redis.call('HSET', KEYS[1], 'description', ARGV[8])
+                end
 
-                    return redis.call('EXPIRE', KEYS[1], ttl)
-                    """, Long.class);
+                return redis.call('EXPIRE', KEYS[1], ttl)
+                """, Long.class);
 
     private final StringRedisTemplate redisTemplate;
     private final JsonMapper jsonMapper;
@@ -70,7 +86,7 @@ public class ProductDetailCacheRepository {
                 .<String, String>opsForHash()
                 .entries(key);
 
-        if (fields.isEmpty()) {
+        if (fields.isEmpty() || !fields.containsKey("metadataVersion")) {
             return Optional.empty();
         }
 
@@ -90,12 +106,18 @@ public class ProductDetailCacheRepository {
                 throw new IllegalArgumentException("캐시 이미지 목록이 올바르지 않습니다.");
             }
 
+            long metadataVersion = Long.parseLong(required(fields, "metadataVersion"));
+            if (metadataVersion < 0) {
+                throw new IllegalArgumentException("캐시 상품 버전은 음수일 수 없습니다.");
+            }
+
             ProductDetailCache cache = new ProductDetailCache(
                     cachedProductId,
                     required(fields, "brandName"),
                     required(fields, "productName"),
                     fields.get("description"),
                     new BigDecimal(required(fields, "unitPrice")),
+                    metadataVersion,
                     List.copyOf(Arrays.asList(images))
             );
 
@@ -110,10 +132,8 @@ public class ProductDetailCacheRepository {
         }
     }
 
-    public void save(ProductDetailCache cache) {
+    public boolean save(ProductDetailCache cache) {
         String key = ProductCacheKeys.detail(cache.productId());
-
-        // Redis에 쓰기 전에 직렬화를 끝내 기존 캐시를 불필요하게 삭제하지 않는다.
         String imagesJson = jsonMapper.writeValueAsString(cache.images());
 
         Long result = redisTemplate.execute(
@@ -126,12 +146,17 @@ public class ProductDetailCacheRepository {
                 cache.unitPrice().toPlainString(),
                 imagesJson,
                 cache.description() == null ? "0" : "1",
-                cache.description() == null ? "" : cache.description()
+                cache.description() == null ? "" : cache.description(),
+                cache.metadataVersion().toString()
         );
 
+        if (Long.valueOf(2L).equals(result)) {
+            return false;
+        }
         if (!Long.valueOf(1L).equals(result)) {
             throw new IllegalStateException("상품 캐시 저장 결과가 올바르지 않습니다.");
         }
+        return true;
     }
 
     public void deleteById(Long productId) {

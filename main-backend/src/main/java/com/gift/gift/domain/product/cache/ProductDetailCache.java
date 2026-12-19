@@ -9,6 +9,7 @@ public record ProductDetailCache(
         String productName,
         String description,
         BigDecimal unitPrice,
+        Long metadataVersion,
         List<ImageMetadata> images
 ) {
 

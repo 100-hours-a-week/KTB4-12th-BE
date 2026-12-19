@@ -60,12 +60,14 @@ public interface ProductRepository
     );
 
     @Query("""
-        SELECT product.quantity
-        FROM Product product
-        WHERE product.id = :productId
-          AND product.deletedAt IS NULL
-        """)
-    Optional<Integer> findActiveStockQuantityById(
+    SELECT new com.gift.gift.domain.product.repository.ProductDetailState(
+        product.quantity, product.metadataVersion
+    )
+    FROM Product product
+    WHERE product.id = :productId
+      AND product.deletedAt IS NULL
+    """)
+    Optional<ProductDetailState> findActiveDetailStateById(
             @Param("productId") Long productId
     );
 }
