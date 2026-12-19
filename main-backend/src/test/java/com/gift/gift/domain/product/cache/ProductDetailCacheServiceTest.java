@@ -17,6 +17,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 
 import com.gift.gift.domain.product.exception.ProductException;
 import com.gift.gift.domain.product.repository.ProductDetailProjection;
+import com.gift.gift.domain.product.repository.ProductDetailState;
 import com.gift.gift.domain.product.repository.ProductRepository;
 import com.gift.gift.domain.product.support.ImageUrlProvider;
 
@@ -61,12 +62,12 @@ class ProductDetailCacheServiceTest {
     @Test
     @DisplayName("캐시가 있으면 DB의 현재 재고와 캐시 정보로 상세를 반환하고 이미지 URL을 생성한다")
     void cacheHit_usesDatabaseStockAndGeneratesImageUrl() {
-        when(products.findActiveStockQuantityById(399L))
-                .thenReturn(Optional.of(0));
+        when(products.findActiveDetailStateById(399L))
+                .thenReturn(Optional.of(new ProductDetailState(0, 0L)));
         when(cache.findById(399L)).thenReturn(Optional.of(
                 new ProductDetailCache(
                         399L, "브랜드", "상품", null,
-                        new BigDecimal("110000"),
+                        new BigDecimal("110000"), 0L,
                         List.of(new ProductDetailCache.ImageMetadata(
                                 1L, "products/image.webp", 0
                         ))
@@ -97,11 +98,12 @@ class ProductDetailCacheServiceTest {
     @Test
     @DisplayName("캐시가 없으면 DB에서 상세를 조회하고 상품 메타데이터를 캐시에 저장한다")
     void cacheMiss_loadsDatabaseAndStoresMetadata() {
-        when(products.findActiveStockQuantityById(399L))
-                .thenReturn(Optional.of(7));
+        when(products.findActiveDetailStateById(399L))
+                .thenReturn(Optional.of(new ProductDetailState(7, 0L)));
         when(cache.findById(399L)).thenReturn(Optional.empty());
         when(products.findActiveDetail(399L))
                 .thenReturn(List.of(row()));
+        when(cache.save(any())).thenReturn(true);
 
         var response = service.getProductDetail(399L).product();
 
@@ -110,7 +112,7 @@ class ProductDetailCacheServiceTest {
 
         verify(cache).save(new ProductDetailCache(
                 399L, "브랜드", "상품", null,
-                new BigDecimal("110000"), List.of()
+                new BigDecimal("110000"), 0L, List.of()
         ));
         assertThat(registry.get("gift.product.detail.cache.requests")
                 .tag("result", "miss").counter().count()).isEqualTo(1);
@@ -121,7 +123,7 @@ class ProductDetailCacheServiceTest {
     @Test
     @DisplayName("삭제되었거나 존재하지 않는 상품이면 캐시를 조회하지 않고 예외를 발생시킨다")
     void deletedOrMissingProduct_doesNotReadCache() {
-        when(products.findActiveStockQuantityById(399L))
+        when(products.findActiveDetailStateById(399L))
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.getProductDetail(399L))
@@ -133,8 +135,8 @@ class ProductDetailCacheServiceTest {
     @Test
     @DisplayName("Redis 조회가 실패하면 캐시 저장을 시도하지 않고 DB 조회 결과를 반환한다")
     void redisReadFailure_returnsDatabaseResultWithoutSavingAgain() {
-        when(products.findActiveStockQuantityById(399L))
-                .thenReturn(Optional.of(7));
+        when(products.findActiveDetailStateById(399L))
+                .thenReturn(Optional.of(new ProductDetailState(7, 0L)));
         when(cache.findById(399L)).thenThrow(
                 new DataAccessResourceFailureException("Redis unavailable")
         );
@@ -158,8 +160,8 @@ class ProductDetailCacheServiceTest {
     @Test
     @DisplayName("Redis 저장이 실패해도 DB 조회 결과를 반환한다")
     void redisWriteFailure_doesNotDiscardDatabaseResult() {
-        when(products.findActiveStockQuantityById(399L))
-                .thenReturn(Optional.of(7));
+        when(products.findActiveDetailStateById(399L))
+                .thenReturn(Optional.of(new ProductDetailState(7, 0L)));
         when(cache.findById(399L)).thenReturn(Optional.empty());
         when(products.findActiveDetail(399L))
                 .thenReturn(List.of(row()));
@@ -176,6 +178,27 @@ class ProductDetailCacheServiceTest {
                 .tag("stage", "cache_write").timer().count()).isEqualTo(1);
     }
 
+    @Test
+    void staleCache_loadsCurrentPriceAndVersionFromDatabase() {
+        when(products.findActiveDetailStateById(399L))
+                .thenReturn(Optional.of(new ProductDetailState(7, 1L)));
+        when(cache.findById(399L)).thenReturn(Optional.of(new ProductDetailCache(
+                399L, "브랜드", "상품", null, new BigDecimal("110000"), 0L, List.of()
+        )));
+        when(products.findActiveDetail(399L)).thenReturn(List.of(new ProductDetailProjection(
+                399L, "브랜드", "상품", null, new BigDecimal("120000"), 7, 1L,
+                null, null, null
+        )));
+        when(cache.save(any())).thenReturn(true);
+
+        assertThat(service.getProductDetail(399L).product().unitPrice())
+                .isEqualByComparingTo("120000");
+        verify(products).findActiveDetail(399L);
+        verify(cache).save(new ProductDetailCache(
+                399L, "브랜드", "상품", null, new BigDecimal("120000"), 1L, List.of()
+        ));
+    }
+
     private ProductDetailProjection row() {
         return new ProductDetailProjection(
                 399L,
@@ -184,6 +207,7 @@ class ProductDetailCacheServiceTest {
                 null,
                 new BigDecimal("110000"),
                 7,
+                0L,
                 null,
                 null,
                 null

@@ -118,7 +118,7 @@ class ProductDetailCacheIntegrationTest {
         clearInvocations(products);
         assertThat(cacheService.getProductDetail(productId).product()).isEqualTo(first);
         verify(products, never()).findActiveDetail(anyLong());
-        verify(products).findActiveStockQuantityById(productId);
+        verify(products).findActiveDetailStateById(productId);
     }
 
     @Test
@@ -139,9 +139,9 @@ class ProductDetailCacheIntegrationTest {
     @DisplayName("실제 Hash 교체는 이전 설명을 제거하고 소수 가격과 이미지 순서를 보존한다")
     void hashReplacement_preservesPriceAndImageOrder() {
         cache.save(new ProductDetailCache(productId, "브랜드", "이전", "설명",
-                BigDecimal.ONE, List.of()));
+                BigDecimal.ONE, 0L, List.of()));
         var expected = new ProductDetailCache(productId, "브랜드", "변경", null,
-                new BigDecimal("12345.67"), List.of(
+                new BigDecimal("12345.67"), 1L, List.of(
                         new ProductDetailCache.ImageMetadata(11L, "first.webp", 0),
                         new ProductDetailCache.ImageMetadata(12L, "second.webp", 1)));
         cache.save(expected);

@@ -209,7 +209,8 @@ class ProductDetailQueryServiceTest {
     private ProductDetailProjection row(Product product, ProductImage image) {
         return new ProductDetailProjection(
                 product.getId(), product.getBrand(), product.getName(), product.getDescription(),
-                product.getPrice(), product.getQuantity(), image == null ? null : image.getId(),
+                product.getPrice(), product.getQuantity(), product.getMetadataVersion(),
+                image == null ? null : image.getId(),
                 image == null ? null : image.getObjectKey(), image == null ? null : image.getSortOrder()
         );
     }

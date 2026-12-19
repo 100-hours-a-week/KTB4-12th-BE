@@ -47,7 +47,8 @@ public class ProductDetailCacheMetrics {
         );
         writes = Map.of(
                 "success", writeCounter(registry, "success"),
-                "error", writeCounter(registry, "error")
+                "error", writeCounter(registry, "error"),
+                "skipped_newer_version", writeCounter(registry, "skipped_newer_version")
         );
         Gauge.builder("gift.product.detail.instrumentation.ready", () -> 1)
                 .description("Product detail cache instrumentation is registered")

@@ -9,6 +9,7 @@ public record ProductDetailProjection(
         String description,
         BigDecimal price,
         Integer quantity,
+        Long metadataVersion,
         Long imageId,
         String objectKey,
         Integer sortOrder

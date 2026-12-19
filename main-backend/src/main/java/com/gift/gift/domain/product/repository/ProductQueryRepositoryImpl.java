@@ -28,7 +28,7 @@ public class ProductQueryRepositoryImpl implements ProductQueryRepository {
     public List<ProductDetailProjection> findActiveDetail(Long productId) {
         return entityManager.createQuery("""
                 SELECT new com.gift.gift.domain.product.repository.ProductDetailProjection(
-                    p.id, p.brand, p.name, p.description, p.price, p.quantity,
+                    p.id, p.brand, p.name, p.description, p.price, p.quantity, p.metadataVersion,
                     i.id, i.objectKey, i.sortOrder
                 )
                 FROM Product p
